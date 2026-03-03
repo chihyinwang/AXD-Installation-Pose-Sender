@@ -5,7 +5,7 @@ final class UDPPoseSender {
     private let queue = DispatchQueue(label: "udp.pose.sender")
     private var connection: NWConnection?
 
-    init(host: String = "192.168.1.100", port: UInt16 = 7777) {
+    init(host: String, port: UInt16 = 7777) {
         connect(host: host, port: port)
     }
 

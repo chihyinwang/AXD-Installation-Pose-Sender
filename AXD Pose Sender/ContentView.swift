@@ -3,7 +3,7 @@ import SwiftUI
 struct ContentView: View {
     @StateObject private var tracker = PoseTracker(
         deviceID: "left_phone",
-        host: "192.168.1.100",
+        host: "192.168.1.162",
         port: 7777
     )
 

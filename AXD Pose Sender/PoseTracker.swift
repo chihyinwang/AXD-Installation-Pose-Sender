@@ -36,7 +36,7 @@ final class PoseTracker: ObservableObject {
 
     init(
         deviceID: String = "left_phone",
-        host: String = "192.168.1.100",
+        host: String = "192.168.1.162",
         port: UInt16 = 7777
     ) {
         self.deviceID = deviceID
@@ -169,7 +169,9 @@ final class PoseTracker: ObservableObject {
                 qx: Float(quaternion.x),
                 qy: Float(quaternion.y),
                 qz: Float(quaternion.z),
-                qw: Float(quaternion.w)
+                qw: Float(quaternion.w),
+                raiseAngleDegrees: raiseAngleDegrees,
+                isHandRaised: isHandRaised
             )
             sender.send(packet)
             packetCount += 1

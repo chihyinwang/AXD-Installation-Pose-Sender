@@ -10,5 +10,6 @@ struct PosePacket: Codable {
     let qy: Float
     let qz: Float
     let qw: Float
+    let raiseAngleDegrees: Float
+    let isHandRaised: Bool
 }
-
