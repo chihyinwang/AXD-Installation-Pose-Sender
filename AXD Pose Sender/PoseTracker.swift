@@ -3,15 +3,29 @@ import CoreMotion
 import simd
 import Combine
 
+enum ArmPoseState: String {
+    case neutral = "Neutral"
+    case shoot = "Shoot"
+    case swing = "Swing"
+
+    var code: Int {
+        switch self {
+        case .neutral:
+            return 0
+        case .shoot:
+            return 1
+        case .swing:
+            return 2
+        }
+    }
+}
+
 @MainActor
 final class PoseTracker: ObservableObject {
-    @Published var x: Float = 0
-    @Published var y: Float = 0
-    @Published var z: Float = 0
-    @Published var hz: Float = 0
-    @Published var packetCount: Int = 0
     @Published var raiseAngleDegrees: Float = 0
-    @Published var isHandRaised: Bool = false
+    @Published var wristOutDegrees: Float = 0
+    @Published var armLiftDegrees: Float = 0
+    @Published var armPoseState: ArmPoseState = .neutral
 
     private let motionManager = CMMotionManager()
     private let motionQueue: OperationQueue = {
@@ -22,17 +36,15 @@ final class PoseTracker: ObservableObject {
     private let sender: UDPPoseSender
     private let deviceID: String
 
-    private var velocity = SIMD3<Float>(repeating: 0)
-    private var position = SIMD3<Float>(repeating: 0)
-    private var lastSampleTime: TimeInterval = 0
     private var lastSendTime: TimeInterval = 0
-    private var smoothedHz: Float = 0
     private let sendInterval: TimeInterval = 1.0 / 30.0
     private var latestAttitude = simd_quatf(angle: 0, axis: SIMD3<Float>(0, 0, 1))
     private var baselineAttitude = simd_quatf(angle: 0, axis: SIMD3<Float>(0, 0, 1))
     private var isBaselineSet = false
-    private let raiseEnterThresholdDegrees: Float = 40
-    private let raiseExitThresholdDegrees: Float = 30
+    private let shootEnterThresholdDegrees: Float = 60
+    private let shootExitThresholdDegrees: Float = 50
+    private let swingEnterLiftDegrees: Float = 30
+    private let swingExitLiftDegrees: Float = 22
 
     init(
         deviceID: String = "left_phone",
@@ -49,18 +61,11 @@ final class PoseTracker: ObservableObject {
             return
         }
 
-        velocity = .zero
-        position = .zero
-        x = 0
-        y = 0
-        z = 0
-        hz = 0
-        packetCount = 0
         raiseAngleDegrees = 0
-        isHandRaised = false
-        lastSampleTime = 0
+        wristOutDegrees = 0
+        armLiftDegrees = 0
+        armPoseState = .neutral
         lastSendTime = 0
-        smoothedHz = 0
         latestAttitude = simd_quatf(angle: 0, axis: SIMD3<Float>(0, 0, 1))
         baselineAttitude = latestAttitude
         isBaselineSet = false
@@ -90,7 +95,10 @@ final class PoseTracker: ObservableObject {
         baselineAttitude = latestAttitude
         isBaselineSet = true
         raiseAngleDegrees = 0
-        isHandRaised = false
+        wristOutDegrees = 0
+        armLiftDegrees = 0
+        armPoseState = .neutral
+        print("[pose] recalibrated -> state=\(armPoseState.rawValue)")
     }
 
     nonisolated private func handleDeviceMotion(_ motion: CMDeviceMotion) {
@@ -105,38 +113,7 @@ final class PoseTracker: ObservableObject {
             )
         )
 
-        let ax = motion.userAcceleration.x * 9.80665
-        let ay = motion.userAcceleration.y * 9.80665
-        let az = motion.userAcceleration.z * 9.80665
-
-        let r = motion.attitude.rotationMatrix
-        let worldAccel = SIMD3<Float>(
-            Float(r.m11 * ax + r.m21 * ay + r.m31 * az),
-            Float(r.m12 * ax + r.m22 * ay + r.m32 * az),
-            Float(r.m13 * ax + r.m23 * ay + r.m33 * az)
-        )
-
         Task { @MainActor in
-            if lastSampleTime > 0 {
-                let dt = max(now - lastSampleTime, 0.0001)
-                let instantHz = Float(1.0 / dt)
-                smoothedHz = smoothedHz == 0 ? instantHz : (smoothedHz * 0.9 + instantHz * 0.1)
-                hz = smoothedHz
-
-                velocity += worldAccel * Float(dt)
-
-                // Damp the integrated signal to keep rough gesture-scale movement stable.
-                let velocityDamping = max(0, 1 - Float(dt) * 3.0)
-                let positionDamping = max(0, 1 - Float(dt) * 0.8)
-                velocity *= velocityDamping
-                position += velocity * Float(dt)
-                position *= positionDamping
-            }
-            lastSampleTime = now
-
-            x = position.x
-            y = position.y
-            z = position.z
             latestAttitude = currentAttitude
 
             if !isBaselineSet {
@@ -145,36 +122,65 @@ final class PoseTracker: ObservableObject {
             }
 
             let relative = simd_normalize(simd_mul(simd_inverse(baselineAttitude), latestAttitude))
-            let clampedW = max(-1.0, min(1.0, abs(relative.real)))
-            let angleRadians = 2.0 * acos(clampedW)
-            raiseAngleDegrees = Float(angleRadians * 180.0 / .pi)
 
-            if isHandRaised {
-                if raiseAngleDegrees < raiseExitThresholdDegrees {
-                    isHandRaised = false
+            let screenNormal = simd_act(relative, SIMD3<Float>(0, 0, 1))
+            let armForward = simd_act(relative, SIMD3<Float>(0, 1, 0))
+
+            wristOutDegrees = Float(atan2(-screenNormal.x, screenNormal.z) * 180.0 / .pi)
+            armLiftDegrees = Float(asin(clamp(armForward.z, min: -1, max: 1)) * 180.0 / .pi)
+            raiseAngleDegrees = armLiftDegrees
+
+            let shootMetric = wristOutDegrees
+            let shootEntered = shootMetric >= shootEnterThresholdDegrees
+            let shootHeld = shootMetric >= shootExitThresholdDegrees
+            let swingEntered = armLiftDegrees >= swingEnterLiftDegrees
+            let swingHeld = armLiftDegrees >= swingExitLiftDegrees
+
+            switch armPoseState {
+            case .neutral:
+                if shootEntered {
+                    transitionPoseState(to: .shoot)
                 }
-            } else if raiseAngleDegrees > raiseEnterThresholdDegrees {
-                isHandRaised = true
+            case .shoot:
+                if !shootHeld {
+                    transitionPoseState(to: .neutral)
+                } else if swingEntered {
+                    transitionPoseState(to: .swing)
+                }
+            case .swing:
+                if !shootHeld {
+                    transitionPoseState(to: .neutral)
+                } else if !swingHeld {
+                    transitionPoseState(to: .shoot)
+                }
             }
-
             guard now - lastSendTime >= sendInterval else { return }
             lastSendTime = now
 
             let packet = PosePacket(
-                deviceID: deviceID,
                 timestamp: now,
-                x: position.x,
-                y: position.y,
-                z: position.z,
-                qx: Float(quaternion.x),
-                qy: Float(quaternion.y),
-                qz: Float(quaternion.z),
-                qw: Float(quaternion.w),
+                armPoseStateCode: armPoseState.code,
                 raiseAngleDegrees: raiseAngleDegrees,
-                isHandRaised: isHandRaised
+                wristOutDegrees: wristOutDegrees
             )
             sender.send(packet)
-            packetCount += 1
         }
+    }
+
+    private func transitionPoseState(to newState: ArmPoseState) {
+        guard newState != armPoseState else { return }
+        armPoseState = newState
+        print(
+            String(
+                format: "[pose] state=%@ wristOut=%.1f armLift=%.1f",
+                newState.rawValue,
+                wristOutDegrees,
+                armLiftDegrees
+            )
+        )
+    }
+
+    private func clamp(_ value: Float, min minValue: Float, max maxValue: Float) -> Float {
+        max(minValue, min(maxValue, value))
     }
 }

@@ -13,30 +13,37 @@ struct ContentView: View {
                 .font(.title2).bold()
 
             Group {
-                Text(String(format: "x: %.3f m", tracker.x))
-                Text(String(format: "y: %.3f m", tracker.y))
-                Text(String(format: "z: %.3f m", tracker.z))
                 Text(String(format: "raiseAngle: %.1f°", tracker.raiseAngleDegrees))
-                Text(String(format: "update: %.1f Hz", tracker.hz))
-                Text("packets sent: \(tracker.packetCount)")
+                Text(String(format: "wristOut: %.1f°", tracker.wristOutDegrees))
             }
             .font(.system(.body, design: .monospaced))
 
             HStack(spacing: 10) {
-                Text(tracker.isHandRaised ? "Hand Raised: YES" : "Hand Raised: NO")
+                Text("State: \(tracker.armPoseState.rawValue)")
                     .font(.headline)
-                    .foregroundStyle(tracker.isHandRaised ? .green : .red)
+                    .foregroundStyle(colorForState(tracker.armPoseState))
                 Button("Recalibrate") {
                     tracker.recalibrateBaseline()
                 }
             }
 
-            Text("Recalibrate at rest, then raise your arm to about 45 degrees.")
+            Text("Recalibrate with arm forward and screen up. Rotate wrist outward for Shoot, then raise arm ~30° for Swing.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }
         .padding(20)
         .onAppear { tracker.start() }
         .onDisappear { tracker.stop() }
+    }
+
+    private func colorForState(_ state: ArmPoseState) -> Color {
+        switch state {
+        case .neutral:
+            .red
+        case .shoot:
+            .orange
+        case .swing:
+            .green
+        }
     }
 }
