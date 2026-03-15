@@ -20,12 +20,27 @@ enum ArmPoseState: String {
     }
 }
 
+enum ArmMode: String {
+    case left = "Left"
+    case right = "Right"
+
+    var code: Int {
+        switch self {
+        case .left:
+            return 0
+        case .right:
+            return 1
+        }
+    }
+}
+
 @MainActor
 final class PoseTracker: ObservableObject {
     @Published var raiseAngleDegrees: Float = 0
     @Published var wristOutDegrees: Float = 0
     @Published var armLiftDegrees: Float = 0
     @Published var armPoseState: ArmPoseState = .neutral
+    @Published var armMode: ArmMode = .left
 
     private let motionManager = CMMotionManager()
     private let motionQueue: OperationQueue = {
@@ -101,6 +116,13 @@ final class PoseTracker: ObservableObject {
         print("[pose] recalibrated -> state=\(armPoseState.rawValue)")
     }
 
+    func setArmMode(_ mode: ArmMode) {
+        guard armMode != mode else { return }
+        armMode = mode
+        recalibrateBaseline()
+        print("[pose] arm mode -> \(mode.rawValue)")
+    }
+
     nonisolated private func handleDeviceMotion(_ motion: CMDeviceMotion) {
         let now = motion.timestamp
         let quaternion = motion.attitude.quaternion
@@ -130,7 +152,7 @@ final class PoseTracker: ObservableObject {
             armLiftDegrees = Float(asin(clamp(armForward.z, min: -1, max: 1)) * 180.0 / .pi)
             raiseAngleDegrees = armLiftDegrees
 
-            let shootMetric = wristOutDegrees
+            let shootMetric = armMode == .left ? wristOutDegrees : -wristOutDegrees
             let shootEntered = shootMetric >= shootEnterThresholdDegrees
             let shootHeld = shootMetric >= shootExitThresholdDegrees
             let swingEntered = armLiftDegrees >= swingEnterLiftDegrees
@@ -159,6 +181,7 @@ final class PoseTracker: ObservableObject {
 
             let packet = PosePacket(
                 timestamp: now,
+                armModeCode: armMode.code,
                 armPoseStateCode: armPoseState.code,
                 raiseAngleDegrees: raiseAngleDegrees,
                 wristOutDegrees: wristOutDegrees

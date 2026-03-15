@@ -19,9 +19,22 @@ struct ContentView: View {
             .font(.system(.body, design: .monospaced))
 
             HStack(spacing: 10) {
+                Button("Left") {
+                    tracker.setArmMode(.left)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(tracker.armMode == .left ? .blue : .gray)
+
+                Button("Right") {
+                    tracker.setArmMode(.right)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(tracker.armMode == .right ? .blue : .gray)
+
                 Text("State: \(tracker.armPoseState.rawValue)")
                     .font(.headline)
                     .foregroundStyle(colorForState(tracker.armPoseState))
+
                 Button("Recalibrate") {
                     tracker.recalibrateBaseline()
                 }
